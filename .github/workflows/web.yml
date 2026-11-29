@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   web:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","projects"]') }}
     permissions:
       contents: write   # only used to push a rebuilt bundle to a bot's PR branch
     defaults:
@@ -72,7 +72,7 @@ jobs:
   # make a plan, browse every tab, model picker, jobs panel, delete. Fails on any JS error.
   browser:
     needs: web
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # needs preinstalled kubectl / sudo for browser deps
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
