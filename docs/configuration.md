@@ -58,3 +58,24 @@ house_rules: |
 `goal` (or `-g` / the Goal field in the web UI) tells the model what you are trying to
 achieve, so the plan is ordered around it: *"make it run on OpenShift"*, *"pass the CIS
 benchmark"*, *"find why the pod restarts every 10 minutes"*.
+
+## Behind an OpenAI-compatible gateway (LiteLLM)
+
+Point `ollama_host` at a URL that **ends in `/v1`** and fixplan speaks the OpenAI API instead of
+Ollama's own: `/v1/models` and a streamed `/v1/chat/completions`
+with `response_format: json_schema`. That is
+how it runs behind [LiteLLM](https://docs.litellm.ai/) in front of one or more Ollama servers,
+with a key per app, failover between servers and usage per key.
+
+```bash
+OLLAMA_HOST=https://aigw.example.org/v1
+FIXPLAN_API_KEY=sk-...          # the gateway key for this app (Bearer token)
+```
+
+- Model names are the gateway's model names; with LiteLLM in front of Ollama use the Ollama tags
+  (`qwen3-coder:30b`) as `model_name`, with the `ollama_chat/` provider.
+- `num_ctx` and `keep_alive` are sent along; LiteLLM's `ollama_chat` provider hands them to Ollama.
+- What only Ollama itself can tell (loaded models, VRAM share) is not available through a gateway.
+- Without `/v1` nothing changes: fixplan talks to Ollama directly, and `api_key` stays an optional
+  Bearer token for an auth proxy.
+
