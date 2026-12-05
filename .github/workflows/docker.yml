@@ -131,6 +131,8 @@ jobs:
       - name: Smoke test - web UI
         run: |
           set -euo pipefail
+          # self-hosted runner: a container from an earlier run may still be there
+          docker rm -f fixplan >/dev/null 2>&1 || true
           docker run -d --name fixplan -p 127.0.0.1:8766:8766 \
             --health-interval=2s --health-start-period=2s \
             -e FIXPLAN_WEB_TOKEN=ci-token fixplan:test
@@ -160,7 +162,9 @@ jobs:
 
       - name: Container logs
         if: always()
-        run: docker logs fixplan 2>&1 || true
+        run: |
+          docker logs fixplan 2>&1 || true
+          docker rm -f fixplan >/dev/null 2>&1 || true
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request' && !inputs.dry_run
