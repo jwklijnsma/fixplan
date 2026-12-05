@@ -13,6 +13,8 @@ not be able to change where its content is sent or how it is judged.
 | Key | Environment | Default |
 |---|---|---|
 | `ollama_host` | `FIXPLAN_OLLAMA_HOST` | `http://localhost:11434` |
+| `ollama_servers` | `OLLAMA_SERVERS`, `FIXPLAN_OLLAMA_SERVERS` (`name=url,name=url`) | none — see [Choosing the AI server](#choosing-the-ai-server) |
+| `ollama_server` | `OLLAMA_SERVER`, `FIXPLAN_OLLAMA_SERVER`, `--server` | `` (= `ollama_host`) |
 | `model` | `FIXPLAN_MODEL` | `qwen2.5-coder:14b` |
 | `api_key` | `FIXPLAN_API_KEY` | `` |
 | `language` | `FIXPLAN_LANGUAGE` | `en` |
@@ -58,6 +60,28 @@ house_rules: |
 `goal` (or `-g` / the Goal field in the web UI) tells the model what you are trying to
 achieve, so the plan is ordered around it: *"make it run on OpenShift"*, *"pass the CIS
 benchmark"*, *"find why the pod restarts every 10 minutes"*.
+
+## Choosing the AI server
+
+With more than one Ollama box (say one with AMD and one with NVIDIA GPUs), name them and pick
+one per run:
+
+```yaml
+# ~/.fixplan.yml
+ollama_servers:
+  amd: http://10.0.3.206:11434      # 2x Radeon Pro V620
+  nvidia: http://10.0.3.177:11434   # RTX 3080 + RTX 4000
+ollama_server: amd                  # the default
+```
+
+or `OLLAMA_SERVERS=amd=http://10.0.3.206:11434,nvidia=http://10.0.3.177:11434` and
+`OLLAMA_SERVER=amd` in the environment.
+
+- CLI: `fixplan plan app.log --server nvidia` (`--server` wins over `--host`; `--host` wins over
+  the default server).
+- Web UI: the server pill in the top bar lists every server with a status dot; new plans run on
+  the one you pick. The model list follows that server. The browser can only choose one of
+  these names, never enter a URL.
 
 ## Behind an OpenAI-compatible gateway (LiteLLM)
 

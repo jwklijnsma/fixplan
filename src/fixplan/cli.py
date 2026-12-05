@@ -23,6 +23,8 @@ COMMANDS = ("plan", "serve", "doctor", "rules", "types", "init")
 def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--config", help="settings file (default ~/.fixplan.yml)")
     p.add_argument("--host", dest="ollama_host", help="Ollama URL (default $OLLAMA_HOST or localhost)")
+    p.add_argument("--server", dest="ollama_server", metavar="NAME",
+                   help="named Ollama server from ollama_servers / OLLAMA_SERVERS, e.g. amd or nvidia")
     p.add_argument("--model", help="Ollama model (default qwen2.5-coder:14b)")
     p.add_argument("--lang", dest="language", choices=["en", "nl"], help="language of the plan")
     p.add_argument("--workers", type=int, help="parallel model requests")
@@ -105,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     overrides = {k: getattr(args, k, None) for k in
-                 ("ollama_host", "model", "language", "workers", "num_ctx", "timeout",
+                 ("ollama_host", "ollama_server", "model", "language", "workers", "num_ctx", "timeout",
                   "fail_on", "max_steps", "goal")}
     if getattr(args, "no_llm", False):
         overrides["use_llm"] = False

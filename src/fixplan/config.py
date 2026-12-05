@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from .models import Severity
+from . import servers as _servers
 
 USER_CONFIG = Path.home() / ".fixplan.yml"
 
@@ -20,6 +21,10 @@ USER_CONFIG = Path.home() / ".fixplan.yml"
 @dataclass
 class Config:
     ollama_host: str = "http://localhost:11434"
+    # Named Ollama servers to choose from (--server NAME, web UI), e.g.
+    # {"amd": "http://10.0.3.206:11434", "nvidia": "http://10.0.3.177:11434"}.
+    ollama_servers: dict = field(default_factory=dict)
+    ollama_server: str = ""           # the server to use; "" = ollama_host
     model: str = "qwen2.5-coder:14b"
     api_key: str = ""                 # for an Ollama behind an auth proxy
     language: str = "en"              # "en" or "nl": language of the plan
@@ -69,7 +74,9 @@ class Config:
                 continue
             current = getattr(self, key)
             try:
-                if isinstance(current, bool):
+                if isinstance(current, dict):
+                    value = _servers.parse_servers(value)
+                elif isinstance(current, bool):
                     value = value if isinstance(value, bool) else str(value).lower() in (
                         "1", "true", "yes", "on")
                 elif isinstance(current, int):
@@ -106,18 +113,42 @@ def load_config(path: str | None = None, overrides: dict | None = None) -> tuple
     if os.environ.get("OLLAMA_HOST"):
         host = os.environ["OLLAMA_HOST"]
         env["ollama_host"] = host if "://" in host else f"http://{host}"
+    for var, key in (("OLLAMA_SERVERS", "ollama_servers"), ("OLLAMA_SERVER", "ollama_server")):
+        if os.environ.get(var):
+            env[key] = os.environ[var]
     for f in fields(cfg):
         name = "FIXPLAN_" + f.name.upper()
         if name in os.environ:
             env[f.name] = os.environ[name]
     warnings += cfg.update(env, "environment")
-    warnings += cfg.update({k: v for k, v in (overrides or {}).items() if v is not None}, "flags")
+    _resolve_server(cfg, warnings)
+    flags = {k: v for k, v in (overrides or {}).items() if v is not None}
+    warnings += cfg.update(flags, "flags")
+    if flags.get("ollama_server"):            # --server wins over --host
+        _resolve_server(cfg, warnings)
+    elif flags.get("ollama_host"):            # an explicit --host wins over the default server
+        cfg.ollama_server = ""
+    cfg.ollama_host = _servers.normalise_host(cfg.ollama_host)
     return cfg, warnings
+
+
+def _resolve_server(cfg: Config, warnings: list[str]) -> None:
+    cfg.ollama_server = str(cfg.ollama_server or "").strip()
+    try:
+        cfg.ollama_host = _servers.resolve(cfg.ollama_servers, cfg.ollama_server, cfg.ollama_host)
+    except ValueError as exc:
+        warnings.append(f"{exc}; using {cfg.ollama_host}")
+        cfg.ollama_server = ""
 
 
 SAMPLE = """\
 # fixplan settings (~/.fixplan.yml). Every key can also be set as FIXPLAN_<KEY>.
 ollama_host: http://localhost:11434
+# Several Ollama servers? Name them and pick one (--server, or in the web UI):
+# ollama_servers:
+#   amd: http://10.0.3.206:11434
+#   nvidia: http://10.0.3.177:11434
+# ollama_server: amd
 model: qwen2.5-coder:14b
 language: en            # en or nl
 workers: 1              # parallel model requests; raise if Ollama has OLLAMA_NUM_PARALLEL > 1
