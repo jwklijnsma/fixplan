@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__
 from .config import Config
+from . import servers as ollama_servers
 from .intake import Intake, IntakeError
 from .linters import available as linters_available
 from .ollama import OllamaClient
@@ -121,6 +122,7 @@ class App:
         self.cfg = cfg
         self.default_model = cfg.model
         self.model_override = ""
+        self.server_override = ""           # named Ollama server picked in the UI
         self.token = token
         self.data_dir = data_dir
         self.jobs: dict[str, Job] = {}
@@ -135,6 +137,26 @@ class App:
     @property
     def model(self) -> str:
         return self.model_override or self.default_model
+
+    @property
+    def server(self) -> str:
+        """The named Ollama server new jobs use ("" = the plain ollama_host)."""
+        if self.server_override in self.cfg.ollama_servers:
+            return self.server_override
+        return self.cfg.ollama_server
+
+    def set_server(self, name: str) -> None:
+        name = (name or "").strip()
+        if name and name not in self.cfg.ollama_servers:
+            raise ApiError(400, f"unknown server '{name[:40]}'")
+        self.server_override = "" if name == self.cfg.ollama_server else name
+
+    def _job_cfg(self) -> Config:
+        """The config for a new job: the model and server picked in the UI."""
+        server = self.server
+        host = self.cfg.ollama_servers.get(server, self.cfg.ollama_host) if server \
+            else self.cfg.ollama_host
+        return replace(self.cfg, model=self.model, ollama_host=host, ollama_server=server)
 
     def check_token(self, candidate: str | None) -> bool:
         if self.token is None:
@@ -216,7 +238,7 @@ class App:
             intake.add_text(text, str(body.get("text_name") or ""))
             names.append(str(body.get("text_name") or "pasted text"))
         files, notes = intake.result()
-        cfg = replace(self.cfg, model=self.model)
+        cfg = self._job_cfg()
         goal = str(body.get("goal") or "").strip()[:2000]
         if goal:
             cfg.goal = goal
@@ -288,7 +310,8 @@ class App:
                 continue
             files, notes, cfg = job.payload
             job.status, job.started, job.message = "running", time.time(), "starting"
-            job.log(f"started{' (rules only)' if not cfg.use_llm else ' with ' + cfg.model}")
+            job.log(f"started{' (rules only)' if not cfg.use_llm else ' with ' + cfg.model}"
+                    + (f" on {cfg.ollama_server}" if cfg.use_llm and cfg.ollama_server else ""))
             self._save(job)
 
             def progress(msg: str, frac: float, job=job):
@@ -327,7 +350,8 @@ class App:
 
     # -- status ------------------------------------------------------------------------
     def status(self) -> dict:
-        c = _client(replace(self.cfg, model=self.model))
+        jcfg = self._job_cfg()
+        c = _client(jcfg)
         ollama, err, models = None, "", []
         try:
             ollama = c.version()
@@ -335,7 +359,12 @@ class App:
         except Exception as exc:   # noqa: BLE001
             err = str(exc)[:300]
         want = self.model if ":" in self.model else self.model + ":latest"
-        return {"version": __version__, "ollama_host": self.cfg.ollama_host, "ollama": ollama,
+        return {"version": __version__, "ollama_host": jcfg.ollama_host, "ollama": ollama,
+                "server": jcfg.ollama_server, "default_server": self.cfg.ollama_server,
+                "server_source": "ui" if self.server_override
+                and self.server_override == jcfg.ollama_server else "config",
+                "servers": ollama_servers.status(self.cfg.ollama_servers, jcfg.ollama_server,
+                                                 self.cfg.api_key),
                 "ollama_error": err, "model": self.model, "default_model": self.default_model,
                 "model_source": "ui" if self.model_override else "config",
                 "model_available": (want in models or self.model in models) if ollama else None,
@@ -488,12 +517,20 @@ def make_handler(app: App):
             if path == "/api/status" and method == "GET":
                 return self._json(200, app.status())
             if path == "/api/settings" and method == "POST":
-                model = str(self._body().get("model") or "").strip()
-                if model and not MODEL_NAME.match(model):
-                    raise ApiError(400, "not a valid model name")
-                app.model_override = "" if model == app.default_model else model
-                return self._json(200, {"model": app.model,
-                                        "model_source": "ui" if app.model_override else "config"})
+                body = self._body()
+                out: dict = {}
+                if "server" in body:
+                    app.set_server(str(body.get("server") or ""))
+                    out.update({"server": app.server,
+                                "server_source": "ui" if app.server_override else "config"})
+                if "model" in body or not out:
+                    model = str(body.get("model") or "").strip()
+                    if model and not MODEL_NAME.match(model):
+                        raise ApiError(400, "not a valid model name")
+                    app.model_override = "" if model == app.default_model else model
+                    out.update({"model": app.model,
+                                "model_source": "ui" if app.model_override else "config"})
+                return self._json(200, out)
             if path == "/api/jobs" and method == "GET":
                 jobs = sorted(app.jobs.values(), key=lambda j: -j.created)
                 return self._json(200, {"jobs": [j.summary(app.position(j.id)) for j in jobs]})

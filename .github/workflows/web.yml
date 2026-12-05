@@ -79,12 +79,12 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-      - run: pip install -e ".[dev,ui]"
+      - run: python -m pip install -e ".[dev,ui]"
       - run: python -m playwright install --with-deps chromium
       - name: Browser test of the UI
         env:
           FIXPLAN_SHOTS: ${{ runner.temp }}/shots
-        run: pytest -q tests/test_ui.py -p no:cacheprovider
+        run: python -m pytest -q tests/test_ui.py -p no:cacheprovider
       - name: Screenshots
         if: always()
         uses: actions/upload-artifact@v7

@@ -24,6 +24,8 @@ interface Ctx {
   refreshStatus: () => Promise<void>;
   /** Set the model for every new plan ("" = back to the configured default). */
   setModel: (model: string) => Promise<boolean>;
+  /** Pick the Ollama server for every new plan ("" = back to the configured default). */
+  setServer: (server: string) => Promise<boolean>;
   cancelJob: (id: string) => Promise<void>;
   deleteJob: (id: string) => Promise<boolean>;
   jobsOpen: boolean;
@@ -135,6 +137,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [refreshStatus, toast, handleError],
   );
 
+  const setServer = useCallback(
+    async (server: string) => {
+      try {
+        const r = await api<{ server: string; server_source: string }>("settings", { method: "POST", body: { server } });
+        await refreshStatus();
+        toast({ text: r.server_source === "ui" ? `New plans run on ${r.server}.` : `Back to the default server${r.server ? ", " + r.server : ""}.`, kind: "ok" });
+        return true;
+      } catch (err) {
+        handleError(err);
+        return false;
+      }
+    },
+    [refreshStatus, toast, handleError],
+  );
+
   const cancelJob = useCallback(
     async (id: string) => {
       try {
@@ -185,8 +202,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [jobs]);
 
   const value = useMemo<Ctx>(
-    () => ({ authed, setAuthed, status, jobs, jobVersion, toasts, toast, dismiss, refreshJobs, refreshStatus, setModel, cancelJob, deleteJob, jobsOpen, setJobsOpen, openJob, focusJob, dropped, setDropped, handleError }),
-    [authed, status, jobs, jobVersion, toasts, toast, dismiss, refreshJobs, refreshStatus, setModel, cancelJob, deleteJob, jobsOpen, openJob, focusJob, dropped, handleError],
+    () => ({ authed, setAuthed, status, jobs, jobVersion, toasts, toast, dismiss, refreshJobs, refreshStatus, setModel, setServer, cancelJob, deleteJob, jobsOpen, setJobsOpen, openJob, focusJob, dropped, setDropped, handleError }),
+    [authed, status, jobs, jobVersion, toasts, toast, dismiss, refreshJobs, refreshStatus, setModel, setServer, cancelJob, deleteJob, jobsOpen, openJob, focusJob, dropped, handleError],
   );
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
