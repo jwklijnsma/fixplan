@@ -39,7 +39,9 @@ Downloads: `plan.md`, JSON and SARIF. **Copy Markdown** puts the whole plan on t
 
 ## Top bar
 
-Ollama status, the **model picker** (every installed model; the choice applies to new plans
+Ollama status — or, with several servers configured (`OLLAMA_SERVERS`), the **AI server
+picker** (e.g. `amd` / `nvidia`, each with a status dot; new plans run on the one you pick) —
+the **model picker** (every installed model; the choice applies to new plans
 until the server restarts), how many linters are installed, and **Jobs**: plans are made one
 at a time (one GPU) and keep running when you close the page. Cancel or remove them there.
 

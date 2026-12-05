@@ -77,9 +77,23 @@ export interface JobDetail extends Job {
   next: number;
 }
 
+export interface OllamaServer {
+  name: string;
+  url: string;
+  selected: boolean;
+  /** Ollama version, or null when it did not answer. */
+  ollama: string | null;
+  error?: string;
+}
+
 export interface Status {
   version: string;
   ollama_host: string;
+  /** Named server in use ("" = the plain ollama_host). */
+  server: string;
+  default_server: string;
+  server_source: "ui" | "config";
+  servers: OllamaServer[];
   ollama: string | null;
   ollama_error: string;
   model: string;
