@@ -22,7 +22,7 @@ USER_CONFIG = Path.home() / ".fixplan.yml"
 class Config:
     ollama_host: str = "http://localhost:11434"
     # Named Ollama servers to choose from (--server NAME, web UI), e.g.
-    # {"amd": "http://10.0.3.206:11434", "nvidia": "http://10.0.3.177:11434"}.
+    # {"amd": "http://192.168.1.206:11434", "nvidia": "http://192.168.1.177:11434"}.
     ollama_servers: dict = field(default_factory=dict)
     ollama_server: str = ""           # the server to use; "" = ollama_host
     model: str = "qwen2.5-coder:14b"
@@ -146,8 +146,8 @@ SAMPLE = """\
 ollama_host: http://localhost:11434
 # Several Ollama servers? Name them and pick one (--server, or in the web UI):
 # ollama_servers:
-#   amd: http://10.0.3.206:11434
-#   nvidia: http://10.0.3.177:11434
+#   amd: http://192.168.1.206:11434
+#   nvidia: http://192.168.1.177:11434
 # ollama_server: amd
 model: qwen2.5-coder:14b
 language: en            # en or nl
