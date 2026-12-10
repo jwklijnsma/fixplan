@@ -69,12 +69,12 @@ one per run:
 ```yaml
 # ~/.fixplan.yml
 ollama_servers:
-  amd: http://10.0.3.206:11434      # 2x Radeon Pro V620
-  nvidia: http://10.0.3.177:11434   # RTX 3080 + RTX 4000
+  amd: http://192.168.1.206:11434      # 2x Radeon Pro V620
+  nvidia: http://192.168.1.177:11434   # RTX 3080 + RTX 4000
 ollama_server: amd                  # the default
 ```
 
-or `OLLAMA_SERVERS=amd=http://10.0.3.206:11434,nvidia=http://10.0.3.177:11434` and
+or `OLLAMA_SERVERS=amd=http://192.168.1.206:11434,nvidia=http://192.168.1.177:11434` and
 `OLLAMA_SERVER=amd` in the environment.
 
 - CLI: `fixplan plan app.log --server nvidia` (`--server` wins over `--host`; `--host` wins over

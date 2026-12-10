@@ -24,10 +24,10 @@ def env(monkeypatch, tmp_path):
 
 
 def test_parse_servers():
-    want = {"amd": "http://10.0.3.206:11434", "nvidia": "http://10.0.3.177:11434"}
-    assert servers.parse_servers("amd=10.0.3.206:11434,nvidia=http://10.0.3.177:11434/") == want
-    assert servers.parse_servers({"amd": "http://10.0.3.206:11434",
-                                  "nvidia": {"url": "http://10.0.3.177:11434"}}) == want
+    want = {"amd": "http://192.168.1.206:11434", "nvidia": "http://192.168.1.177:11434"}
+    assert servers.parse_servers("amd=192.168.1.206:11434,nvidia=http://192.168.1.177:11434/") == want
+    assert servers.parse_servers({"amd": "http://192.168.1.206:11434",
+                                  "nvidia": {"url": "http://192.168.1.177:11434"}}) == want
     assert servers.parse_servers("--x=http://a,nope") == {}
 
 
