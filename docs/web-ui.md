@@ -52,6 +52,7 @@ with the uploaded text so the code snippets keep working after a restart.
 
 | | |
 |---|---|
+| Single sign-on | Optional OIDC login (authentik or another provider), see [Single sign-on](#single-sign-on-oidc). |
 | Token | Always on. Set `FIXPLAN_WEB_TOKEN` to keep one; otherwise a new random token is made on every start. Open the printed `/?token=` link once: the token becomes an HttpOnly, SameSite=Strict cookie and leaves the address bar. `--no-token` only on localhost or behind a proxy that authenticates. |
 | CSRF | Every POST from a browser needs the `X-Fixplan: 1` header, which another site cannot send. Scripts use `Authorization: Bearer <token>` instead. |
 | Page | Strict Content-Security-Policy (no inline script, nothing from other origins), `frame-ancestors 'none'`, `nosniff`, no referrer. |
@@ -85,3 +86,28 @@ make ui-test      # Playwright: the whole UI in Chromium against a mock Ollama
 
 The `web` workflow checks that the committed bundle matches the source (and rebuilds it on
 Renovate PRs), then runs the browser test and keeps its screenshots.
+
+## Single sign-on (OIDC)
+
+With an OpenID Connect provider such as authentik, the browser logs in there instead of
+with the token. Create an OAuth2/OIDC application (confidential client, redirect URI
+`<public URL>/auth/callback`, scopes `openid profile email`) and set:
+
+| Variable | Value |
+|---|---|
+| `FIXPLAN_OIDC_ISSUER` | issuer URL, e.g. `https://auth.example.com/application/o/fixplan/` |
+| `FIXPLAN_OIDC_CLIENT_ID` | client ID |
+| `FIXPLAN_OIDC_CLIENT_SECRET` | client secret, or `FIXPLAN_OIDC_CLIENT_SECRET_FILE` with a path |
+| `FIXPLAN_PUBLIC_URL` | the URL users open, e.g. `https://fixplan.example.com` |
+| `FIXPLAN_OIDC_ALLOWED_GROUPS` | optional: comma-separated groups (`groups` claim) that may log in |
+| `FIXPLAN_OIDC_SESSION_HOURS` | optional, default 12 |
+
+A browser without a session goes to `/auth/login` and comes back logged in (an HttpOnly,
+SameSite=Lax session cookie). `/auth/logout` ends the session and the provider's session.
+The access token keeps working for scripts (`Authorization: Bearer`) and the `/?token=` link;
+`/?local=1` shows the token form. Sessions are kept in memory, so after a restart the next
+visit logs in again (one click while the provider's session lasts).
+
+The flow is the authorization code flow with PKCE, `state` and `nonce`; the ID token comes
+straight from the provider's token endpoint, and its issuer, audience, expiry and nonce are
+checked.
