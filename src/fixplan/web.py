@@ -5,6 +5,9 @@ Standard library only; the React UI in web/ is built into src/fixplan/static/ an
 * Locked down by default, like ansreview and helmreview: every API call needs the access
   token. It is printed as a link (`/?token=...`), which swaps it for an HttpOnly,
   SameSite=Strict cookie. Scripts can send `Authorization: Bearer <token>` instead.
+* Optional single sign-on (FIXPLAN_OIDC_*, see oidc.py): a browser without a token or
+  session goes to the OIDC provider (authentik) and comes back logged in. The token keeps
+  working for scripts; `/?local=1` shows the token form instead.
 * Every POST/DELETE from a browser needs the `X-Fixplan: 1` header, which another web page
   cannot send without a CORS preflight that this server never allows (CSRF).
 * Jobs run one at a time on a background thread (one GPU). Finished plans, their log and
@@ -32,11 +35,14 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
+import requests
+
 from . import __version__
 from .config import Config
 from . import servers as ollama_servers
 from .intake import Intake, IntakeError
 from .linters import available as linters_available
+from .oidc import OIDC, OIDCError
 from .ollama import OllamaClient
 from .planner import make_plan
 from .report import to_json, to_markdown, to_sarif
@@ -118,8 +124,9 @@ class Job:
 
 
 class App:
-    def __init__(self, cfg: Config, token: str | None, data_dir: Path):
+    def __init__(self, cfg: Config, token: str | None, data_dir: Path, oidc: OIDC | None = None):
         self.cfg = cfg
+        self.oidc = oidc
         self.default_model = cfg.model
         self.model_override = ""
         self.server_override = ""           # named Ollama server picked in the UI
@@ -370,7 +377,8 @@ class App:
                 "model_available": (want in models or self.model in models) if ollama else None,
                 "models": models, "language": self.cfg.language,
                 "linters": {k: bool(v) for k, v in linters_available().items()},
-                "auth": self.token is not None, "max_upload_mb": self.cfg.max_upload_mb}
+                "auth": self.token is not None or self.oidc is not None,
+                "oidc": self.oidc is not None, "max_upload_mb": self.cfg.max_upload_mb}
 
 
 def _read(p: Path) -> str:
@@ -434,6 +442,45 @@ def make_handler(app: App):
         def _cookie_header(self, token: str) -> str:
             return f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict"
 
+        def _sid(self) -> str | None:
+            if app.oidc is None:
+                return None
+            jar = cookies.SimpleCookie()
+            try:
+                jar.load(self.headers.get("Cookie", ""))
+            except cookies.CookieError:
+                return None
+            return jar[app.oidc.cookie].value if app.oidc.cookie in jar else None
+
+        def _authorized(self) -> bool:
+            if app.oidc is not None and app.oidc.user(self._sid()):
+                return True
+            if app.oidc is not None and app.token is None:
+                return False        # SSO only: no token to fall back on
+            return app.check_token(self._token())
+
+        def _auth_route(self, path: str, qs: dict):
+            if app.oidc is None:
+                raise ApiError(404, "single sign-on is not configured")
+            try:
+                if path == "/auth/login":
+                    nxt = (qs.get("next") or ["/"])[0]
+                    return self._send(302, b"", "text/plain", {"Location": app.oidc.login_url(nxt)})
+                if path == "/auth/callback":
+                    sid, nxt = app.oidc.callback({k: v[0] for k, v in qs.items()})
+                    return self._send(302, b"", "text/plain", {
+                        "Location": nxt, "Set-Cookie": app.oidc.cookie_header(sid)})
+                if path == "/auth/logout":
+                    where = app.oidc.logout(self._sid())
+                    return self._send(302, b"", "text/plain", {
+                        "Location": where, "Set-Cookie": app.oidc.cookie_header("", 0)})
+            except OIDCError as exc:
+                return self._send(403, f"login failed: {exc}\n".encode(), "text/plain; charset=utf-8")
+            except (requests.RequestException, ValueError, KeyError):   # provider down or garbage
+                return self._send(502, b"login failed: the identity provider did not answer\n",
+                                  "text/plain; charset=utf-8")
+            raise ApiError(404, "not found")
+
         def _body(self, limit: int = 65536) -> dict:
             if "application/json" not in self.headers.get("Content-Type", ""):
                 raise ApiError(415, "send JSON")
@@ -469,6 +516,8 @@ def make_handler(app: App):
             url = urlparse(self.path)
             path, qs = url.path, parse_qs(url.query)
             try:
+                if method == "GET" and path in ("/auth/login", "/auth/callback", "/auth/logout"):
+                    return self._auth_route(path, qs)
                 if method == "GET" and path in STATIC_FILES:
                     return self._static(path, qs)
                 if path == "/healthz":
@@ -480,7 +529,7 @@ def make_handler(app: App):
                     raise ApiError(403, f"missing {CSRF_HEADER} header")
                 if path == "/api/login" and method == "POST":
                     return self._login()
-                if not app.check_token(self._token()):
+                if not self._authorized():
                     raise ApiError(401, "access token required")
                 return self._api(method, path, qs)
             except ApiError as exc:
@@ -499,6 +548,9 @@ def make_handler(app: App):
                     raise ApiError(401, "wrong access token")
                 return self._send(302, b"", "text/plain", {"Location": "/",
                                                            "Set-Cookie": self._cookie_header(token)})
+            if (path in ("/", "/index.html") and app.oidc is not None and not token
+                    and "local" not in qs and not self._authorized()):
+                return self._send(302, b"", "text/plain", {"Location": "/auth/login"})
             f = STATIC_DIR / name
             if not f.is_file():
                 raise ApiError(404, "the web UI is not built: run `make web`")
@@ -592,12 +644,19 @@ def serve(cfg: Config, bind: str = "127.0.0.1", port: int = 8766, token: str = "
             return 2
     ddir = Path(data_dir).expanduser() if data_dir else \
         Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "fixplan" / "jobs"
-    app = App(cfg, tok, ddir)
+    try:
+        oidc = OIDC.from_env("FIXPLAN", "fixplan_session")
+    except (OIDCError, OSError) as exc:
+        print(f"error: single sign-on: {exc}")
+        return 2
+    app = App(cfg, tok, ddir, oidc)
     httpd = ThreadingHTTPServer((bind, port), make_handler(app))
     httpd.daemon_threads = True
     host = "localhost" if _is_loopback(bind) or bind in ("0.0.0.0", "::") else bind
     url = f"http://{host}:{httpd.server_address[1]}/"
     print(f"fixplan {__version__} web UI (model {cfg.model} at {cfg.ollama_host})")
+    if oidc:
+        print(f"  single sign-on: {oidc.issuer} (login at {oidc.public_url}/auth/login)")
     if tok and not (token or os.environ.get("FIXPLAN_WEB_TOKEN")):
         print("  access token (new on every start; set FIXPLAN_WEB_TOKEN to keep one):")
     print(f"  open: {url}?token={tok}" if tok else f"  open: {url}")
