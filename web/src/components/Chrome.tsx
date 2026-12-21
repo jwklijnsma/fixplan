@@ -196,6 +196,18 @@ export function Login() {
   const { setAuthed, refreshStatus } = useApp();
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
+  // null until the server has said whether single sign-on is on: with SSO the token form is not shown
+  const [sso, setSso] = useState<boolean | null>(null);
+  const [ssoUrl, setSsoUrl] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/login-info", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        setSso(!!(d && d.sso));
+        setSsoUrl(d && typeof d.sso_url === "string" ? d.sso_url : null);
+      })
+      .catch(() => setSso(false));
+  }, []);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
@@ -211,12 +223,21 @@ export function Login() {
   return (
     <div className="center-box">
       <img src="/favicon.svg" alt="" width={44} height={44} />
-      <h1>Access token needed</h1>
-      <p>Open the link that <code>fixplan serve</code> printed in the terminal, or paste the token here.</p>
-      <form onSubmit={submit}>
-        <input type="password" placeholder="token" autoComplete="off" required autoFocus value={token} onChange={(e) => setToken(e.target.value)} />
-        <button className="btn primary" type="submit">Sign in</button>
-      </form>
+      <h1>{sso ? "Sign in" : "Access token needed"}</h1>
+      {sso === false && (
+        <>
+          <p>Open the link that <code>fixplan serve</code> printed in the terminal, or paste the token here.</p>
+          <form onSubmit={submit}>
+            <input type="password" placeholder="token" autoComplete="off" required autoFocus value={token} onChange={(e) => setToken(e.target.value)} />
+            <button className="btn primary" type="submit">Sign in</button>
+          </form>
+        </>
+      )}
+      {sso && ssoUrl && (
+        <p className="sso-login">
+          <a className="btn" href={ssoUrl}>Sign in with single sign-on</a>
+        </p>
+      )}
       <div className="form-error">{error}</div>
     </div>
   );

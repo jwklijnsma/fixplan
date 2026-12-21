@@ -111,3 +111,13 @@ visit logs in again (one click while the provider's session lasts).
 The flow is the authorization code flow with PKCE, `state` and `nonce`; the ID token comes
 straight from the provider's token endpoint, and its issuer, audience, expiry and nonce are
 checked.
+
+### Token login off with single sign-on
+While single sign-on (OIDC) is on, the login page shows only the SSO button: the token box, the `?token=` link and the
+token cookie are off. Scripts and CI keep working with `Authorization: Bearer <token>`.
+
+### Limit where the token works
+| Variable | Default | Meaning |
+|---|---|---|
+| `FIXPLAN_API_ALLOWED_IPS` | *(empty: any address)* | Comma-separated IPs/CIDRs, e.g. `192.168.1.10, 10.0.0.0/8`. When set, a request that authenticates with the token from any other address is refused. An entry that is not an address or network is ignored and logged; a list with only such entries lets nobody in. A single sign-on session is not checked. |
+| `FIXPLAN_TRUST_PROXY` | `0` | `1` behind a reverse proxy: the client address is then the **last** `X-Forwarded-For` entry (the one your proxy added). Only set it when every request passes through such a proxy. |
