@@ -108,8 +108,8 @@ def test_index_sends_browser_to_login(web):
     _, port = web
     status, h, _ = get(port, "/")
     assert status == 302 and h["Location"] == "/auth/login"
-    # the token link and ?local=1 still work without SSO
-    assert get(port, "/?token=tok-123")[0] == 302
+    # the token link is off while SSO is on (scripts use Authorization: Bearer); ?local=1 still gets the page
+    assert get(port, "/?token=tok-123")[0] == 403
     assert get(port, "/?local=1")[0] in (200, 404)    # 404 = UI not built in this checkout
 
 

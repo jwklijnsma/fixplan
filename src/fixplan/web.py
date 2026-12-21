@@ -42,6 +42,7 @@ from .config import Config
 from . import servers as ollama_servers
 from .intake import Intake, IntakeError
 from .linters import available as linters_available
+from . import netacl
 from .oidc import OIDC, OIDCError
 from .ollama import OllamaClient
 from .planner import make_plan
@@ -432,12 +433,36 @@ def make_handler(app: App):
             auth = self.headers.get("Authorization", "")
             if auth.startswith("Bearer "):
                 return auth[7:].strip()
+            if self._sso_on():  # the cookie belongs to the token login of the web page, which is off with SSO
+                return None
             jar = cookies.SimpleCookie()
             try:
                 jar.load(self.headers.get("Cookie", ""))
             except cookies.CookieError:
                 return None
             return jar[COOKIE].value if COOKIE in jar else None
+
+        def _sso_on(self) -> bool:
+            """Single sign-on (OIDC) is set up: the web page then offers only SSO; scripts keep `Authorization: Bearer`."""
+            return app.oidc is not None
+
+        def _token_ok(self, candidate: str | None) -> bool:
+            """The token is right and (when FIXPLAN_API_ALLOWED_IPS is set) the request comes from a listed address."""
+            if not app.check_token(candidate):
+                return False
+            if app.token is None:
+                return True
+            return netacl.ip_allowed(netacl.client_ip(self.client_address[0], self.headers))
+
+        def _web_token_login(self, candidate: str | None):
+            """The token login of the web page (token in the URL or the login form). Off while single sign-on is on."""
+            if self._sso_on():
+                raise ApiError(403, "token login is off while single sign-on is on (scripts: Authorization: Bearer)")
+            if not app.check_token(candidate):
+                time.sleep(0.5)
+                raise ApiError(401, "wrong access token")
+            if not self._token_ok(candidate):
+                raise ApiError(403, "the access token may not be used from your IP address")
 
         def _cookie_header(self, token: str) -> str:
             return f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict"
@@ -457,7 +482,7 @@ def make_handler(app: App):
                 return True
             if app.oidc is not None and app.token is None:
                 return False        # SSO only: no token to fall back on
-            return app.check_token(self._token())
+            return self._token_ok(self._token())
 
         def _auth_route(self, path: str, qs: dict):
             if app.oidc is None:
@@ -529,6 +554,9 @@ def make_handler(app: App):
                     raise ApiError(403, f"missing {CSRF_HEADER} header")
                 if path == "/api/login" and method == "POST":
                     return self._login()
+                if path == "/api/login-info" and method == "GET":
+                    return self._json(200, {"sso": self._sso_on(),
+                                            "sso_url": "/auth/login" if self._sso_on() else None})
                 if not self._authorized():
                     raise ApiError(401, "access token required")
                 return self._api(method, path, qs)
@@ -544,8 +572,7 @@ def make_handler(app: App):
             token = (qs.get("token") or [None])[0]
             if path in ("/", "/index.html") and token:
                 # Trade the token in the URL for a cookie and drop it from the address bar.
-                if not app.check_token(token):
-                    raise ApiError(401, "wrong access token")
+                self._web_token_login(token)
                 return self._send(302, b"", "text/plain", {"Location": "/",
                                                            "Set-Cookie": self._cookie_header(token)})
             if (path in ("/", "/index.html") and app.oidc is not None and not token
@@ -559,9 +586,7 @@ def make_handler(app: App):
 
         def _login(self):
             token = str(self._body().get("token") or "").strip()
-            if not app.check_token(token):
-                time.sleep(0.5)
-                raise ApiError(401, "wrong access token")
+            self._web_token_login(token)
             extra = {"Set-Cookie": self._cookie_header(token)} if app.token else {}
             self._json(200, {"ok": True}, extra)
 

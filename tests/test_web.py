@@ -177,3 +177,56 @@ def test_static_files(server):
 def test_placeholder_token_refused(cfg, tmp_path, capsys):
     assert serve(cfg, port=0, token="changeme", data_dir=str(tmp_path)) == 2
     assert "example value" in capsys.readouterr().out
+
+
+# ---------- token IP allowlist and token login off with SSO ----------
+class _SsoStub:
+    """Just enough of the OIDC client for the handler: nobody is signed in through it."""
+    cookie = "sso_session"
+    issuer = "https://sso.example.test/"
+
+    def user(self, sid):
+        return None
+
+    def session(self, sid):
+        return None
+
+
+def test_token_ip_allowlist(server, monkeypatch):
+    url, _ = server
+    monkeypatch.delenv("FIXPLAN_API_ALLOWED_IPS", raising=False)
+    assert call(url + "/api/status")[0] == 200  # off by default
+    monkeypatch.setenv("FIXPLAN_API_ALLOWED_IPS", "203.0.113.0/24")  # the test client is 127.0.0.1
+    assert call(url + "/api/status")[0] == 401
+    monkeypatch.setenv("FIXPLAN_API_ALLOWED_IPS", "10.0.0.0/8, 127.0.0.1")
+    assert call(url + "/api/status")[0] == 200
+    monkeypatch.setenv("FIXPLAN_API_ALLOWED_IPS", "not-an-ip")  # only bad entries: nobody
+    assert call(url + "/api/status")[0] == 401
+    monkeypatch.setenv("FIXPLAN_API_ALLOWED_IPS", "203.0.113.0/24")
+    assert call(url + "/api/login", "POST", {"token": TOKEN}, token=None)[0] == 403
+
+
+def test_token_allowlist_proxy_header(server, monkeypatch):
+    url, _ = server
+    monkeypatch.setenv("FIXPLAN_API_ALLOWED_IPS", "198.51.100.7")
+    monkeypatch.setenv("FIXPLAN_TRUST_PROXY", "1")
+    ok = {"X-Forwarded-For": "1.2.3.4, 198.51.100.7"}  # last entry = added by the proxy
+    assert call(url + "/api/status", headers=ok)[0] == 200
+    assert call(url + "/api/status", headers={"X-Forwarded-For": "198.51.100.7, 1.2.3.4"})[0] == 401
+    monkeypatch.delenv("FIXPLAN_TRUST_PROXY")
+    assert call(url + "/api/status", headers=ok)[0] == 401  # header ignored without the option
+
+
+def test_web_token_login_is_off_with_sso(server):
+    url, app = server
+    assert call(url + "/api/login-info", token=None)[1]["sso"] is False
+    assert call(url + "/api/login", "POST", {"token": TOKEN}, token=None)[0] == 200
+    app.oidc = _SsoStub()
+    try:
+        assert call(url + "/api/login-info", token=None)[1] == {"sso": True, "sso_url": "/auth/login"}
+        assert call(url + "/api/login", "POST", {"token": TOKEN}, token=None)[0] == 403
+        # a cookie from before is not accepted any more, the Bearer header for scripts is
+        assert call(url + "/api/status", token=None, cookie="fixplan_token=" + TOKEN)[0] == 401
+        assert call(url + "/api/status")[0] == 200
+    finally:
+        app.oidc = None
